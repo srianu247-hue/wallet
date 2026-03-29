@@ -1,6 +1,6 @@
 import { WalletAccount, Transaction } from '../types';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '' : 'http://localhost:3001');
+const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '' : 'http://localhost:3003');
 
 // API Response Types
 interface ApiResponse<T> {
@@ -133,6 +133,33 @@ class ApiService {
             return {
                 success: false,
                 error: error instanceof Error ? error.message : 'Deduction failed'
+            };
+        }
+    }
+
+    async getUserTrips(userId: string): Promise<ApiResponse<Transaction[]>> {
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/users/${userId}/trips`);
+            const result = await response.json();
+            
+            if (result.success && result.data) {
+                // Map backend Trip format to frontend Transaction format
+                const transactions: Transaction[] = result.data.map((trip: any) => ({
+                    id: trip.tripId,
+                    amount: trip.fareAmount || 0,
+                    date: new Date(trip.createdAt).toLocaleDateString(),
+                    status: trip.status === 'completed' ? 'completed' : 'failed',
+                    pickupLocation: trip.pickupLocation?.name || 'Unknown',
+                    dropLocation: trip.dropLocation?.name || 'In Progress',
+                    distance: trip.distanceKm || 0
+                }));
+                return { success: true, data: transactions };
+            }
+            return result;
+        } catch (error) {
+            return {
+                success: false,
+                error: error instanceof Error ? error.message : 'Failed to fetch trips'
             };
         }
     }
@@ -278,6 +305,12 @@ class ApiService {
             // Convert to WalletAccount format
             const walletAccount = this.convertToWalletAccount(result.data);
 
+            // Fetch trips
+            const tripsResponse = await this.getUserTrips(walletAccount.userId);
+            if (tripsResponse.success && tripsResponse.data) {
+                walletAccount.transactions = tripsResponse.data;
+            }
+
             return {
                 success: true,
                 data: walletAccount
@@ -315,6 +348,12 @@ class ApiService {
 
             // Convert to WalletAccount format
             const walletAccount = this.convertToWalletAccount(userResponse.data);
+
+            // Fetch trips
+            const tripsResponse = await this.getUserTrips(walletAccount.userId);
+            if (tripsResponse.success && tripsResponse.data) {
+                walletAccount.transactions = tripsResponse.data;
+            }
 
             return {
                 success: true,

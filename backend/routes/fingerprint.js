@@ -3,6 +3,7 @@ const router = express.Router();
 const fingerprintScannerService = require('../services/fingerprintScanner');
 const Fingerprint = require('../models/Fingerprint');
 const User = require('../models/User');
+const mongoose = require('mongoose');
 
 /**
  * @route   POST /api/fingerprint/capture
@@ -21,7 +22,12 @@ router.post('/capture', async (req, res) => {
         }
 
         // Check if user exists
-        let user = await User.findOne({ userId });
+        let user = await User.findOne({
+            $or: [
+                { userId: userId },
+                { _id: mongoose.isValidObjectId(userId) ? userId : null }
+            ]
+        });
         if (!user) {
             return res.status(404).json({
                 success: false,
@@ -94,8 +100,13 @@ router.post('/verify', async (req, res) => {
         }
 
         // Find user and their stored fingerprint
-        const user = await User.findOne({ userId }).populate('fingerprintId');
-
+        const user = await User.findOne({
+            $or: [
+                { userId: userId },
+                { _id: mongoose.isValidObjectId(userId) ? userId : null }
+            ]
+        }).populate('fingerprintId');
+        
         if (!user) {
             return res.status(404).json({
                 success: false,
@@ -140,9 +151,9 @@ router.post('/verify', async (req, res) => {
             matched: verifyResult.matched,
             score: verifyResult.score,
             user: {
-                userId: user.userId,
+                userId: user.userId || user._id.toString(),
                 name: user.name,
-                balance: user.balance
+                balance: user.balance || user.walletBalance || 0
             }
         });
 

@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const mongoose = require('mongoose');
 require('dotenv').config();
 
 const connectDB = require('./config/database');
@@ -63,7 +64,12 @@ app.use('/api/bus', require('./routes/bus'));
 app.get('/api/users/:id', async (req, res) => {
     try {
         const User = require('./models/User');
-        const user = await User.findOne({ userId: req.params.id });
+        const user = await User.findOne({
+            $or: [
+                { userId: req.params.id },
+                { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : null }
+            ]
+        });
         if (user) {
             res.json(user);
         } else {
@@ -78,9 +84,17 @@ app.post('/api/wallet/recharge', async (req, res) => {
     try {
         const User = require('./models/User');
         const { userId, amount } = req.body;
-        const user = await User.findOne({ userId });
+        const user = await User.findOne({
+            $or: [
+                { userId: userId },
+                { _id: mongoose.isValidObjectId(userId) ? userId : null }
+            ]
+        });
         if (user) {
-            user.balance += parseFloat(amount);
+            const currentBalance = user.balance || user.walletBalance || 0;
+            const newBalance = currentBalance + parseFloat(amount);
+            user.balance = newBalance;
+            user.walletBalance = newBalance;
             await user.save();
             res.json({ success: true, newBalance: user.balance });
         } else {

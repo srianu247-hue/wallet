@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const User = require('../models/User');
 
 /**
@@ -144,6 +145,55 @@ router.post('/register', async (req, res) => {
 });
 
 /**
+ * @route   GET /api/users/:userId/trips
+ * @desc    Get user trip history
+ * @access  Public
+ */
+router.get('/:userId/trips', async (req, res) => {
+    try {
+        const { userId } = req.params;
+        const Trip = require('../models/Trip');
+
+        // Look for user first
+        const user = await User.findOne({
+            $or: [
+                { userId: userId },
+                { _id: mongoose.isValidObjectId(userId) ? userId : null }
+            ]
+        });
+
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: 'User not found'
+            });
+        }
+
+        // Search for trips using both user._id and user.userId (for old data)
+        const trips = await Trip.find({
+            $or: [
+                { userId: user.userId },
+                { userId: user._id.toString() }
+            ]
+        }).sort({ createdAt: -1 });
+
+        res.json({
+            success: true,
+            count: trips.length,
+            data: trips
+        });
+
+    } catch (error) {
+        console.error('Error fetching trips:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Server error',
+            error: error.message
+        });
+    }
+});
+
+/**
  * @route   GET /api/users/:userId
  * @desc    Get user by ID
  * @access  Public
@@ -152,7 +202,12 @@ router.get('/:userId', async (req, res) => {
     try {
         const { userId } = req.params;
 
-        const user = await User.findOne({ userId }).populate('fingerprintId');
+        const user = await User.findOne({
+            $or: [
+                { userId: userId },
+                { _id: mongoose.isValidObjectId(userId) ? userId : null }
+            ]
+        }).populate('fingerprintId');
 
         if (!user) {
             return res.status(404).json({
@@ -263,7 +318,12 @@ router.post('/:userId/recharge', async (req, res) => {
             });
         }
 
-        const user = await User.findOne({ userId });
+        const user = await User.findOne({
+            $or: [
+                { userId: userId },
+                { _id: mongoose.isValidObjectId(userId) ? userId : null }
+            ]
+        });
 
         if (!user) {
             return res.status(404).json({
@@ -272,14 +332,17 @@ router.post('/:userId/recharge', async (req, res) => {
             });
         }
 
-        user.balance += parseFloat(amount);
+        const currentBalance = user.balance || user.walletBalance || 0;
+        const newBalance = currentBalance + parseFloat(amount);
+        user.balance = newBalance;
+        user.walletBalance = newBalance;
         await user.save();
 
         res.json({
             success: true,
             message: 'Wallet recharged successfully',
             data: {
-                userId: user.userId,
+                userId: user.userId || user._id.toString(),
                 newBalance: user.balance,
                 amountAdded: amount
             }
@@ -312,7 +375,12 @@ router.post('/:userId/deduct', async (req, res) => {
             });
         }
 
-        const user = await User.findOne({ userId });
+        const user = await User.findOne({
+            $or: [
+                { userId: userId },
+                { _id: mongoose.isValidObjectId(userId) ? userId : null }
+            ]
+        });
 
         if (!user) {
             return res.status(404).json({
@@ -321,21 +389,24 @@ router.post('/:userId/deduct', async (req, res) => {
             });
         }
 
-        if (user.balance < amount) {
+        const currentBalance = user.balance || user.walletBalance || 0;
+        if (currentBalance < amount) {
             return res.status(400).json({
                 success: false,
                 message: 'Insufficient balance'
             });
         }
 
-        user.balance -= parseFloat(amount);
+        const newBalance = currentBalance - parseFloat(amount);
+        user.balance = newBalance;
+        user.walletBalance = newBalance;
         await user.save();
 
         res.json({
             success: true,
             message: 'Amount deducted successfully',
             data: {
-                userId: user.userId,
+                userId: user.userId || user._id.toString(),
                 newBalance: user.balance,
                 amountDeducted: amount
             }

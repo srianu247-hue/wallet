@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
 const Trip = require('../models/Trip');
+const mongoose = require('mongoose');
 const emailService = require('../services/emailService');
 
 // Mock GPS Coordinates for Simulation
@@ -29,8 +30,14 @@ router.post('/scan', async (req, res) => {
     try {
         const { userId, locationIndex, latitude, longitude, accuracy } = req.body; // locationIndex optional for demo
 
-        // 1. Find User
-        const user = await User.findOne({ userId }).populate('activeTrip');
+        // 1. Find User by userId or _id
+        const user = await User.findOne({
+            $or: [
+                { userId: userId },
+                { _id: mongoose.isValidObjectId(userId) ? userId : null }
+            ]
+        }).populate('activeTrip');
+        
         if (!user) {
             return res.status(404).json({ success: false, error: 'User not found' });
         }
@@ -104,13 +111,14 @@ router.post('/scan', async (req, res) => {
             const fare = Math.round(10 + (dist * 5));
 
             // Check Balance STRICTLY
-            if (user.balance < fare) {
+            const currentBalance = user.balance || user.walletBalance || 0;
+            if (currentBalance < fare) {
                 return res.status(400).json({
                     success: false,
                     message: "Insufficient wallet balance. Please recharge.",
                     tripId: trip.tripId,
                     required: fare,
-                    available: user.balance
+                    available: currentBalance
                 });
             }
 
@@ -128,7 +136,9 @@ router.post('/scan', async (req, res) => {
             await trip.save();
 
             // Deduct User Balance
-            user.balance -= fare;
+            const newBalance = (user.balance || user.walletBalance || 0) - fare;
+            user.balance = newBalance;
+            user.walletBalance = newBalance;
             user.activeTrip = null; // Clear active trip
             await user.save();
 
