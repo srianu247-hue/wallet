@@ -144,15 +144,35 @@ class ApiService {
             
             if (result.success && result.data) {
                 // Map backend Trip format to frontend Transaction format
-                const transactions: Transaction[] = result.data.map((trip: any) => ({
-                    id: trip.tripId,
-                    amount: trip.fareAmount || 0,
-                    date: new Date(trip.createdAt).toLocaleDateString(),
-                    status: trip.status === 'completed' ? 'completed' : 'failed',
-                    pickupLocation: trip.pickupLocation?.name || 'Unknown',
-                    dropLocation: trip.dropLocation?.name || 'In Progress',
-                    distance: trip.distanceKm || 0
-                }));
+                const transactions: Transaction[] = result.data.map((item: any) => {
+                    // Try to parse pickup/drop from description (format: "Bus fare: A → B")
+                    let pickup = item.pickupLocation?.name || 'Unknown';
+                    let drop = item.dropLocation?.name || 'In Progress';
+                    
+                    if (item.description && item.description.includes('→')) {
+                        const parts = item.description.replace('Bus fare: ', '').split('→');
+                        if (parts.length === 2) {
+                            pickup = parts[0].trim();
+                            drop = parts[1].trim();
+                        } else {
+                            pickup = item.description;
+                            drop = '-';
+                        }
+                    } else if (item.description) {
+                        pickup = item.description;
+                        drop = '-';
+                    }
+
+                    return {
+                        id: item.tripId || item._id?.toString() || item.id || `TXN-${item.timestamp}`,
+                        amount: item.amount || item.fareAmount || 0,
+                        date: new Date(item.timestamp || item.createdAt).toLocaleDateString(),
+                        status: item.status === 'completed' ? 'completed' : 'failed',
+                        pickupLocation: pickup,
+                        dropLocation: drop,
+                        distance: item.distance || item.distanceKm || 0
+                    };
+                });
                 return { success: true, data: transactions };
             }
             return result;

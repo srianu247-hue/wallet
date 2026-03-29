@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const Transaction = require('../models/Transaction');
 
 /**
  * @route   POST /api/users/register
@@ -169,18 +170,47 @@ router.get('/:userId/trips', async (req, res) => {
             });
         }
 
+        const normalizedUserId = user._id.toString();
+
         // Search for trips using both user._id and user.userId (for old data)
         const trips = await Trip.find({
             $or: [
                 { userId: user.userId },
-                { userId: user._id.toString() }
+                { userId: normalizedUserId }
             ]
         }).sort({ createdAt: -1 });
 
+        // Also fetch from Transaction collection
+        const transactions = await Transaction.find({
+            $or: [
+                { userId: user.userId },
+                { userId: normalizedUserId }
+            ]
+        }).sort({ timestamp: -1 });
+
+        // Combine and map to a unified format for history
+        // Convert Trips to same format as Transaction for history
+        const tripTransactions = trips.map(trip => ({
+            _id: trip._id,
+            userId: trip.userId,
+            amount: trip.fareAmount || 0,
+            type: 'debit',
+            description: `Bus fare: ${trip.pickupLocation?.name || 'Unknown'} → ${trip.dropLocation?.name || 'In Progress'}`,
+            status: trip.status === 'completed' ? 'completed' : 'pending',
+            timestamp: trip.createdAt,
+            distance: trip.distanceKm || 0
+        }));
+
+        // Use transactions as base and add any unique trips not already captured by transactions
+        // (assuming the scan logic will soon capture transactions too)
+        const combined = [...transactions, ...tripTransactions].sort((a, b) => 
+            new Date(b.timestamp || b.createdAt) - new Date(a.timestamp || a.createdAt)
+        );
+
         res.json({
             success: true,
-            count: trips.length,
-            data: trips
+            count: combined.length,
+            data: combined
         });
 
     } catch (error) {
@@ -334,6 +364,19 @@ router.post('/:userId/recharge', async (req, res) => {
 
         const currentBalance = user.balance || user.walletBalance || 0;
         const newBalance = currentBalance + parseFloat(amount);
+        
+        // Record Transaction
+        const transaction = new Transaction({
+            userId: user._id.toString(),
+            amount: parseFloat(amount),
+            type: 'credit',
+            description: 'Wallet Recharge',
+            balanceBefore: currentBalance,
+            balanceAfter: newBalance,
+            status: 'completed'
+        });
+        await transaction.save();
+
         user.balance = newBalance;
         user.walletBalance = newBalance;
         await user.save();
@@ -398,6 +441,19 @@ router.post('/:userId/deduct', async (req, res) => {
         }
 
         const newBalance = currentBalance - parseFloat(amount);
+        
+        // Record Transaction
+        const transaction = new Transaction({
+            userId: user._id.toString(),
+            amount: parseFloat(amount),
+            type: 'debit',
+            description: 'Manual Deduction / Payment',
+            balanceBefore: currentBalance,
+            balanceAfter: newBalance,
+            status: 'completed'
+        });
+        await transaction.save();
+
         user.balance = newBalance;
         user.walletBalance = newBalance;
         await user.save();

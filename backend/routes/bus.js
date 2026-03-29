@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
 const Trip = require('../models/Trip');
+const Transaction = require('../models/Transaction');
 const mongoose = require('mongoose');
 const emailService = require('../services/emailService');
 
@@ -136,7 +137,21 @@ router.post('/scan', async (req, res) => {
             await trip.save();
 
             // Deduct User Balance
-            const newBalance = (user.balance || user.walletBalance || 0) - fare;
+            const newBalance = currentBalance - fare;
+            
+            // Record Transaction
+            const transaction = new Transaction({
+                userId: user._id.toString(),
+                amount: fare,
+                type: 'debit',
+                description: `Bus fare: ${trip.pickupLocation.name} → ${currentLocation.name}`,
+                balanceBefore: currentBalance,
+                balanceAfter: newBalance,
+                status: 'completed',
+                timestamp: new Date()
+            });
+            await transaction.save();
+
             user.balance = newBalance;
             user.walletBalance = newBalance;
             user.activeTrip = null; // Clear active trip
